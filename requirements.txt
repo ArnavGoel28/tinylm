@@ -1,0 +1,9 @@
+# Install PyTorch with CUDA first, using the command from https://pytorch.org/get-started/locally/
+numpy
+pyyaml
+regex
+matplotlib
+datasets
+onnx
+onnxruntime
+pytest

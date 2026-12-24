@@ -1,0 +1,14 @@
+# Base configuration. Experiment sets in src/tinylm/experiments.py override parts of it.
+data: data/tok4096
+tokens: 40000000
+batch_size: 64
+lr: 0.001
+precision: bf16
+tf32: true
+fused_adam: true
+model:
+  n_layer: 6
+  n_head: 8
+  d_model: 256
+  block_size: 256
+  attn: sdpa

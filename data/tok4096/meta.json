@@ -1,0 +1,9 @@
+{
+  "tokenizer": "data\\tokenizer-4096.json",
+  "vocab_size": 4096,
+  "eot_id": 4095,
+  "train_tokens": 100775959,
+  "train_bytes": 394309158,
+  "val_tokens": 4887627,
+  "val_bytes": 19218350
+}

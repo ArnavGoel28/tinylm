@@ -1,0 +1,9 @@
+{
+  "tokenizer": "data\\shakespeare-char\\tokenizer.json",
+  "vocab_size": 65,
+  "eot_id": null,
+  "train_tokens": 1003854,
+  "train_bytes": 1003854,
+  "val_tokens": 111540,
+  "val_bytes": 111540
+}
