@@ -116,3 +116,20 @@ def test_fast_kernels_kv_cache():
     x = torch.randint(0, 101, (1, 5))
     assert torch.equal(m.generate(x, 40, temperature=0, use_cache=True),
                        m.generate(x, 40, temperature=0, use_cache=False))
+
+
+@pytest.mark.parametrize("pos", ["learned", "rope"])
+@pytest.mark.parametrize("attn", ["manual", "sdpa"])
+def test_cache_matches_recompute_well_past_the_window(pos, attn):
+    torch.manual_seed(1)
+    m = GPT(GPTConfig(vocab_size=101, block_size=8, n_layer=2, n_head=2, d_model=16, pos=pos, attn=attn)).eval()
+    x = torch.randint(0, 101, (1, 3))
+    assert torch.equal(m.generate(x, 40, temperature=0, use_cache=True), m.generate(x, 40, temperature=0, use_cache=False))
+
+
+def test_fast_rmsnorm_fused_under_bf16():
+    import warnings
+    from tinylm.model import RMSNorm
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        RMSNorm(32, fast=True)(torch.randn(4, 32, dtype=torch.bfloat16))

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from tinylm.evaluate import bits_per_byte
+from tinylm.evaluate import bits_per_byte, eval_set_bytes
 from tinylm.train import DEFAULTS, lr_at, merge, parse_sets, train
 
 TINY = {"tokens": 60_000, "batch_size": 8, "n_evals": 2, "eval_tokens": 3_000, "log_every": 5,
@@ -19,6 +19,7 @@ def cfg(**over):
 
 def test_parse_sets():
     assert parse_sets(["model.pos=rope", "lr=3e-4", "tf32=true"]) == {"model": {"pos": "rope"}, "lr": 3e-4, "tf32": True}
+    assert parse_sets(["out=runs/inf", "data=nan", "x=1.5e+3"]) == {"out": "runs/inf", "data": "nan", "x": 1500.0}
 
 
 def test_schedule():
@@ -77,7 +78,62 @@ def test_resume_continues(dataset, monkeypatch):
     monkeypatch.setattr(T.Batches, "next", real)
     resumed = train(c, resume=True, quiet=True)
     assert resumed["status"] == "ok"
-    assert resumed["bpb"] == pytest.approx(full["bpb"], rel=0.02)
+    assert resumed["bpb"] == full["bpb"]                       # exact: same data order and random state
+    steps = [int(r["step"]) for r in csv.DictReader(open("runs/part/log.csv"))]
+    assert steps == sorted(set(steps))                         # no step logged twice after resuming
+    assert [r["bpb"] for r in csv.DictReader(open("runs/part/eval.csv"))] == \
+           [r["bpb"] for r in csv.DictReader(open("runs/full/eval.csv"))]
+
+
+def test_resume_with_dropout_is_exact(dataset, monkeypatch):
+    c0 = cfg(out="runs/dfull", model={**TINY["model"], "dropout": 0.2})
+    full = train(c0, quiet=True)
+    import tinylm.train as T
+    calls = {"n": 0}
+    real = T.Batches.next
+
+    def stop_midway(self):
+        calls["n"] += 1
+        if calls["n"] == 90:
+            raise KeyboardInterrupt
+        return real(self)
+
+    monkeypatch.setattr(T.Batches, "next", stop_midway)
+    c = cfg(out="runs/dpart", ckpt_minutes=0, model={**TINY["model"], "dropout": 0.2})
+    with pytest.raises(KeyboardInterrupt):
+        train(c, quiet=True)
+    monkeypatch.setattr(T.Batches, "next", real)
+    assert train(c, resume=True, quiet=True)["bpb"] == full["bpb"]
+
+
+def test_resume_of_finished_run_keeps_its_summary(dataset):
+    c = cfg(out="runs/done")
+    first = train(c, quiet=True)
+    again = train(c, resume=True, quiet=True)
+    assert again == first and again["tok_per_s"] > 0
+
+
+def test_resume_with_changed_config_starts_fresh(dataset):
+    train(cfg(out="runs/chg", ckpt_minutes=0), quiet=True)
+    other = train(cfg(out="runs/chg", lr=3e-4), resume=True, quiet=True)
+    fresh = train(cfg(out="runs/chg2", lr=3e-4), quiet=True)
+    assert other["bpb"] == fresh["bpb"]
+
+
+def test_byte_budget_and_byte_eval(dataset):
+    s = train(cfg(out="runs/bytes", tokens=None, train_bytes=40_000, eval_bytes=2_000), quiet=True)
+    meta = json.loads(open("data/tok4096/meta.json").read())
+    want = int(40_000 / (meta["train_bytes"] / meta["train_tokens"]))   # bytes -> tokens at this tokenizer's rate
+    assert s["status"] == "ok" and s["tokens"] == math.ceil(want / 256) * 256  # rounded up to whole steps
+
+
+def test_config_hash_ignores_paths_and_logging():
+    from tinylm.train import config_hash
+    a = cfg(out="runs/x", log_every=5)
+    assert config_hash(a) == config_hash(cfg(out="runs/y", log_every=50, device="cuda"))
+    assert config_hash(a) != config_hash(cfg(lr=2e-3))
+    fast = cfg(model={**TINY["model"], "kernels": "fast"})
+    assert config_hash(fast) != config_hash(fast, kernel_version=1)
 
 
 class Uniform(torch.nn.Module):
@@ -97,3 +153,18 @@ def test_bits_per_byte_hand_example():
     assert r["tokens"] == 6 and r["bytes"] == 10
     assert r["loss"] == pytest.approx(math.log(5))
     assert r["bpb"] == pytest.approx(6 * math.log(5) / (math.log(2) * 10))
+
+
+def test_eval_set_bytes_same_text_for_any_tokenizer():
+    from tinylm.tokenizer import EOT, Tokenizer
+    stories = ["Once upon a time there was a cat. " * 3, "Lily had a red ball and a blue kite. " * 2, "The end. " * 4] * 20
+    toks = []
+    for vocab in (300, 600):
+        t = Tokenizer.train(stories, vocab)
+        ids = []
+        for s in stories:
+            ids += t.encode(s) + [t.eot_id]
+        sel = eval_set_bytes(np.array(ids), np.array(t.byte_lengths()), 500, t.eot_id)
+        assert sel[-1] == t.eot_id and sel[0] == t.eot_id           # starts and ends on a story boundary
+        toks.append(t.decode(sel[1:].tolist()))                     # the scored tokens: everything after the first
+    assert toks[0] == toks[1]                                        # identical text, different tokens

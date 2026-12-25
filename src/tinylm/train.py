@@ -18,11 +18,15 @@ from pathlib import Path
 
 import numpy as np
 import torch
+import re
+
 import yaml
 
 from .data import Batches, load_meta, load_tokens
-from .evaluate import bits_per_byte, eval_set
+from .evaluate import bits_per_byte, eval_set, eval_set_bytes
 from .model import GPT, GPTConfig
+
+SCI = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)[eE][+-]?\d+")
 
 DEFAULTS: dict = {
     "data": "data/tok4096",
@@ -43,6 +47,8 @@ DEFAULTS: dict = {
     "fused_adam": False,
     "compile": False,
     "eval_tokens": 524_288,
+    "eval_bytes": None,       # if set, evaluate on the validation stories covering this many bytes (same text for any tokenizer)
+    "train_bytes": None,      # if set, the training budget in bytes of text instead of tokens
     "eval_batch": 32,
     "n_evals": 8,
     "log_every": 25,
@@ -53,6 +59,43 @@ DEFAULTS: dict = {
 
 
 # ---------- config ----------
+NOT_RESULT_KEYS = {"out", "device", "log_every", "ckpt_minutes"}
+KERNEL_VERSION = 2  # bump when the fast kernels' numerics change, so their runs are redone
+
+
+def _canon(v):
+    if isinstance(v, float) and v.is_integer():
+        return int(v)                                  # 4e7 and 40000000 are the same budget
+    if isinstance(v, str) and ("/" in v or "\\" in v):
+        return v.replace("\\", "/").rstrip("/")         # data/tok4096/ and data\tok4096 are the same folder
+    return v
+
+
+def result_config(cfg: dict, kernel_version: int | None = None) -> dict:
+    """The settings that can change a run's result, in one canonical form.
+
+    Drops output paths, logging and unset options; fills in every model default, so writing a default
+    explicitly or leaving it out gives the same hash. The device is excluded on purpose: the same settings
+    on another machine count as the same experiment (speed figures then come from that machine).
+    """
+    def clean(d):
+        return {k: clean(v) if isinstance(v, dict) else _canon(v) for k, v in sorted(d.items())
+                if v is not None and k not in NOT_RESULT_KEYS}
+    full = dict(cfg)
+    model = {k: v for k, v in GPTConfig(**{"vocab_size": 2, **(cfg.get("model") or {})}).__dict__.items()
+             if k != "vocab_size"}
+    full["model"] = model
+    out = clean(full)
+    if out.get("model", {}).get("kernels") == "fast":
+        out["kernel_version"] = KERNEL_VERSION if kernel_version is None else kernel_version
+    return out
+
+
+def config_hash(cfg: dict, kernel_version: int | None = None) -> str:
+    import hashlib
+    return hashlib.sha256(json.dumps(result_config(cfg, kernel_version), sort_keys=True).encode()).hexdigest()[:12]
+
+
 def merge(base: dict, over: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in over.items():
@@ -69,11 +112,8 @@ def parse_sets(items: list[str]) -> dict:
     for item in items:
         key, _, raw = item.partition("=")
         val = yaml.safe_load(raw)
-        if isinstance(val, str):  # YAML reads "3e-4" as text, so convert number-like strings
-            try:
-                val = float(val)
-            except ValueError:
-                pass
+        if isinstance(val, str) and SCI.fullmatch(val):  # YAML 1.1 reads "3e-4" as text
+            val = float(val)
         d = out
         *parents, last = key.split(".")
         for p in parents:
@@ -160,8 +200,17 @@ def train(cfg: dict, resume: bool = False, quiet: bool = False) -> dict:
     model = GPT(mcfg).to(device)
     opt, opt_desc = make_optimizer(model, cfg, device)
     batches = Batches(cfg["data"], mcfg.block_size, cfg["batch_size"], cfg["seed"], device)
-    val = eval_set(load_tokens(cfg["data"], "val"), cfg["eval_tokens"])
     nbytes = np.load(Path(cfg["data"]) / "token_bytes.npy")
+    val_all = load_tokens(cfg["data"], "val")
+    if cfg.get("eval_bytes"):
+        val = eval_set_bytes(val_all, nbytes, cfg["eval_bytes"], meta.get("eot_id"))
+    else:
+        val = eval_set(val_all, cfg["eval_tokens"])
+    if cfg.get("train_bytes"):
+        if "train_bytes" not in meta:
+            raise ValueError(f"{cfg['data']}/meta.json has no byte counts; run `python -m tinylm.data prepare` again")
+        bytes_per_token = meta["train_bytes"] / meta["train_tokens"]
+        cfg = merge(cfg, {"tokens": int(cfg["train_bytes"] / bytes_per_token)})
 
     per_step = cfg["batch_size"] * mcfg.block_size * cfg["grad_accum"]
     total_steps = max(1, math.ceil(cfg["tokens"] / per_step))
@@ -169,11 +218,31 @@ def train(cfg: dict, resume: bool = False, quiet: bool = False) -> dict:
     step, elapsed = 0, 0.0
     ck = out / "ckpt.pt"
     if resume and ck.exists():
+        saved = torch.load(ck, map_location="cpu", weights_only=False)
+        saved_hash = saved.get("config_hash") or config_hash(saved["config"], kernel_version=1)
+        if saved_hash != config_hash(cfg):
+            if not quiet:
+                print("Checkpoint is from a different configuration; starting this run from scratch")
+            resume = False
+        del saved
+    if resume and ck.exists():
+        state = torch.load(ck, map_location="cpu", weights_only=False)
+        if state.get("done") and not (out / "summary.json").exists():
+            if not quiet:
+                print("Finished checkpoint without a summary; training this run again from scratch")
+            resume = False
+        elif state.get("done"):
+            if not quiet:
+                print("Run already finished; returning its saved summary")
+            return json.loads((out / "summary.json").read_text())
+    if resume and ck.exists():
         state = torch.load(ck, map_location=device, weights_only=False)
         model.load_state_dict(state["model"])
         opt.load_state_dict(state["opt"])
         batches.set_state(state["sampler"])
-        torch.set_rng_state(state["torch_rng"])
+        torch.set_rng_state(state["torch_rng"].cpu())
+        if device.startswith("cuda") and state.get("cuda_rng") is not None:
+            torch.cuda.set_rng_state_all([t.cpu() for t in state["cuda_rng"]])
         step, elapsed = state["step"], state["elapsed"]
         if not quiet:
             print(f"Resumed at step {step}")
@@ -197,6 +266,13 @@ def train(cfg: dict, resume: bool = False, quiet: bool = False) -> dict:
 
     log_path, eval_path = out / "log.csv", out / "eval.csv"
     mode = "a" if (resume and step > 0) else "w"
+    if mode == "a":
+        for path in (log_path, eval_path):
+            if path.exists():
+                with open(path, newline="") as f:
+                    kept = [r for i, r in enumerate(csv.reader(f)) if i == 0 or int(r[0]) <= step]
+                with open(path, "w", newline="") as f:
+                    csv.writer(f).writerows(kept)
     logf = open(log_path, mode, newline="")
     evalf = open(eval_path, mode, newline="")
     logw, evalw = csv.writer(logf), csv.writer(evalf)
@@ -286,8 +362,10 @@ def train(cfg: dict, resume: bool = False, quiet: bool = False) -> dict:
 def save_ckpt(path: Path, model, opt, batches, step, elapsed, cfg, done=False) -> None:
     tmp = path.with_suffix(".tmp")
     torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sampler": batches.state(),
-                "torch_rng": torch.get_rng_state(), "step": step, "elapsed": elapsed,
-                "config": cfg, "model_config": model.config_dict(), "done": done}, tmp)
+                "torch_rng": torch.get_rng_state(),
+                "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None, "step": step, "elapsed": elapsed,
+                "config": cfg, "config_hash": config_hash(cfg), "model_config": model.config_dict(),
+                "done": done}, tmp)
     tmp.replace(path)
 
 

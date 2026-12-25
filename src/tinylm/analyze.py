@@ -42,7 +42,7 @@ def overlap_with_train(query: np.ndarray, train: np.ndarray, chunk: int = 20_000
         return float("nan")
     found = np.zeros(len(q), dtype=bool)
     for s in range(0, len(train), chunk):
-        h = np.unique(ngram_hashes(train[s:s + chunk + N - 1]))
+        h = np.unique(ngram_hashes(np.asarray(train[s:s + chunk + N - 1])))
         found |= np.isin(q, h, assume_unique=True)
     hits = found[np.searchsorted(q, query)]
     return float(hits.mean())
@@ -52,10 +52,12 @@ def memorization(model, tok, data_dir: str, device: str, n_samples: int, length:
     train = load_tokens(data_dir, "train")
     val = np.asarray(load_tokens(data_dir, "val"))
     gens = []
+    print(f"Generating {n_samples} samples for the memorization check", flush=True)
     for i in range(n_samples):
         start = torch.tensor([[eot if eot is not None else 0]], device=device)
         out = model.generate(start, length, temperature=0.8, top_k=50, seed=1000 + i, stop_id=eot)
         gens.append(out[0, 1:].cpu().numpy())
+    print("Comparing 8-grams with the training data", flush=True)
     gen_h = np.concatenate([ngram_hashes(g) for g in gens])
     rng = np.random.default_rng(0)
     starts = rng.integers(0, len(val) - length, n_samples)
@@ -117,9 +119,11 @@ def main() -> None:
         for s in range(3):
             text = tok.decode(model.generate(ids, 150, seed=s, stop_id=meta["eot_id"])[0].tolist())
             lines.append(f"**Prompt:** {p} (seed {s})\n\n> {text.replace(chr(10), ' ')}\n")
-    (out / "samples.md").write_text("\n".join(lines))
+    (out / "samples.md").write_text("\n".join(lines), encoding="utf-8")
+    print("Wrote samples", flush=True)
     mem = memorization(model, tok, cfg["data"], device, args.samples, args.length, meta["eot_id"])
     (out / "memorization.json").write_text(json.dumps(mem, indent=2))
+    print("Wrote memorization check", flush=True)
     attention_maps(model, tok, args.prompts[0], device, out)
     print(json.dumps(mem, indent=2))
     print(f"Wrote samples, memorization and attention to {out}")

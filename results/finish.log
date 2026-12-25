@@ -1,0 +1,65 @@
+started 2026-12-25 14:02:02
+=== tests  14:02:02
+........................................................................ [ 57%]
+......................................................                   [100%]
+============================== warnings summary ===============================
+tests/test_experiments.py::test_report_handles_every_set
+  D:\CODE\Projects\tinylm\src\tinylm\report.py:251: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+    axes[1].legend(frameon=False, fontsize=9)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+126 passed, 1 warning in 123.54s (0:02:03)
+=== benchmark  14:04:09
+Device NVIDIA GeForce RTX 4050 Laptop GPU, batch 64 x 256, torch.bfloat16
+
+Piece                   simple ms    fast ms  speed-up
+RMSNorm (B,T,256)           2.840      1.068     2.66x
+RoPE (B,8,T,32)             2.263      1.366     1.66x
+
+Final model, full step    ms/step    k tok/s
+simple kernels              169.3       96.7
+fast kernels                108.1      151.6
+=== phase 4b runs  14:04:31
+skip lr-wide-lr-0.008 (already finished with this configuration)
+skip lr-wide-lr-0.016 (already finished with this configuration)
+skip speed-final-f0-simple-kernels (already finished with this configuration)
+skip speed-final-f1-fast-kernels (already finished with this configuration)
+=== reruns after review  14:04:38
+skip speed-final-f0-simple-kernels (already finished with this configuration)
+skip speed-final-f1-fast-kernels (already finished with this configuration)
+skip seeds-fast-fast-seed2 (already finished with this configuration)
+skip seeds-fast-fast-seed3 (already finished with this configuration)
+skip tokenizer-fair-vocab-1024 (already finished with this configuration)
+skip tokenizer-fair-vocab-4096 (already finished with this configuration)
+skip tokenizer-fair-vocab-8192 (already finished with this configuration)
+=== charts  14:04:44
+Wrote 8 charts and results/RESULTS.md
+{"charts": ["speed_ladder.png", "speed_final.png", "quality_waterfall.png", "ablations.png", "lr_sweep.png", "scaling.png", "tokenizer.png", "curves.png"]}
+=== analysis: final model  14:04:55
+{
+  "generated_8gram_overlap": 0.3717410071942446,
+  "heldout_8gram_overlap": 0.331139896373057,
+  "samples": 100,
+  "note": "Compare the two: TinyStories is formulaic, so unseen human stories also share many 8-grams."
+}
+Wrote samples, memorization and attention to results\analysis\ablate-final
+=== analysis: large model  14:18:03
+{
+  "generated_8gram_overlap": 0.386877694442804,
+  "heldout_8gram_overlap": 0.331139896373057,
+  "samples": 100,
+  "note": "Compare the two: TinyStories is formulaic, so unseen human stories also share many 8-grams."
+}
+Wrote samples, memorization and attention to results\analysis\scaling-large-40m
+=== export  14:35:39
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "D:\CODE\Projects\tinylm\src\tinylm\export.py", line 68, in <module>
+    main()
+    ~~~~^^
+  File "D:\CODE\Projects\tinylm\src\tinylm\export.py", line 64, in main
+    print(json.dumps(export(**vars(ap.parse_args())), indent=2))
+                     ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: export() got an unexpected keyword argument 'out'
+FAILED: export

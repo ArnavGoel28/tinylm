@@ -26,7 +26,7 @@ class LogitsOnly(torch.nn.Module):
         return self.model(idx)[0]
 
 
-def export(run: str, out_dir: str = "web") -> dict:
+def export(run: str, out: str = "web") -> dict:
     model, cfg = load_model(Path("runs") / run, "cpu")
     model.float().eval()
     model.cfg.attn = "manual"      # plain operations export most reliably
@@ -34,7 +34,7 @@ def export(run: str, out_dir: str = "web") -> dict:
     for m in model.modules():
         if isinstance(m, RMSNorm):
             m.fast = False
-    out = Path(out_dir)
+    out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     path = out / "model.onnx"
     dummy = torch.randint(0, model.cfg.vocab_size, (1, 16))
@@ -49,7 +49,7 @@ def export(run: str, out_dir: str = "web") -> dict:
     diff = float(np.abs(ref - got).max())
     meta = load_meta(cfg["data"])
     shutil.copy(meta["tokenizer"], out / "tokenizer.json")
-    info = {"run": run, "block_size": model.cfg.block_size, "vocab_size": model.cfg.vocab_size,
+    info = {"run": run, "params": model.num_params(), "block_size": model.cfg.block_size, "vocab_size": model.cfg.vocab_size,
             "eot_id": meta["eot_id"], "max_abs_diff": diff, "size_mb": round(path.stat().st_size / 2**20, 2)}
     (out / "model.json").write_text(json.dumps(info, indent=2))
     if diff > 1e-3:

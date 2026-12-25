@@ -19,3 +19,4 @@ wandb/
 data/raw/
 .sync-message
 .pytest_tmp/
+!web/model.onnx

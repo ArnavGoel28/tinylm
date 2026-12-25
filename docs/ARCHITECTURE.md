@@ -142,7 +142,14 @@ With V = vocabulary size, T = block size and L = layers:
 | large | 8 × 384 (8) | about 14.2M |
 
 ### 4.7 KV cache
-Each attention layer stores K and V for earlier positions. In each new step only the newest token is processed, and its Q attends to all cached K and V. With learned positions the context stops at `block_size`. Beyond that, the sampler drops the cache and recomputes on the last `block_size` tokens.
+Each attention layer stores K and V for earlier positions. In each new step only the newest token is processed, and its Q attends to all cached K and V. Once the context reaches `block_size`, the oldest token has to drop out at every step, which a cache cannot do, so generation switches to recomputing on the last `block_size` tokens. Cached and uncached generation therefore give identical output at any length.
+
+### 4.8 Kernel switch
+`kernels: fast` replaces two memory-bound pieces with versions that do the same maths in fewer GPU passes:
+- RMSNorm uses PyTorch's `F.rms_norm`, with the weight cast to the input's dtype so the fused kernel is used under bf16.
+- RoPE multiplies each (even, odd) pair as one complex number by cos θ + i sin θ.
+
+Tests check that outputs and gradients match the simple versions to 1e-5. `KERNEL_VERSION` is part of each run's configuration hash, so changing these kernels reruns their experiments.
 
 ## 5. Training
 
@@ -168,7 +175,13 @@ Each attention layer stores K and V for earlier positions. In each new step only
 4. Count the UTF-8 bytes of the predicted tokens, using each token's byte length from the tokenizer. The end-of-text token counts as 0 bytes.
 5. BPB = total nats / (ln 2 × total bytes).
 
-Because steps 1 to 4 depend only on the data and tokenizer, every model with the same tokenizer is evaluated on identical text. Models with different tokenizers see slightly different amounts of text from the same stories, and BPB normalizes for that.
+Because steps 1 to 4 depend only on the data and tokenizer, every model with the same tokenizer is evaluated on identical text.
+
+**Across tokenizers**, a fixed number of tokens covers different text, so the `tokenizer-fair` study uses two byte-based settings instead:
+- `eval_bytes`: take validation tokens until they cover this many bytes, then continue to the end of that story. Every tokenizer then scores exactly the same stories.
+- `train_bytes`: the training budget in bytes of text, converted to tokens using that tokenizer's bytes per token.
+
+One difference remains and is reported as a limit: a 256-token context window holds more text with a larger vocabulary.
 
 ## 7. Experiment runner
 
@@ -181,14 +194,23 @@ Because steps 1 to 4 depend only on the data and tokenizer, every model with the
 | `ablate` | Final config with each change removed in turn |
 | `lr` | Learning rates 3e-4, 6e-4, 1e-3, 2e-3 and 4e-3 on Q4; the best becomes Q5 (`FINAL`) |
 | `seeds` | Baseline and final config with seeds 1, 2 and 3 |
-| `tokenizer` | Vocabulary 1k, 4k and 8k on the final config |
+| `tokenizer` | Vocabulary 1k, 4k and 8k at a fixed token budget (kept for reference; not a fair comparison) |
+| `tokenizer-fair` | Vocabulary 1k, 4k and 8k with the same training text and the same validation stories |
+| `lr-wide` | Learning rates 0.008 and 0.016, to check the best rate is not at the edge of the sweep |
+| `speed-final` | Final config with simple and with fast kernels |
+| `seeds-fast` | Final config with fast kernels, seeds 2 and 3, to compare with `seeds-final` |
 | `scaling` | small, base and large at token budgets of 10M, 20M and 40M |
 | `smoke` | Two tiny runs to check the pipeline |
 | `shakespeare` | Character-level check against Karpathy's video settings |
 
-Before a run starts, the runner reads `results/runs.csv` and skips any run whose name is already there with status `ok`.
+**Skipping and recovery**
+- Each run's **configuration hash** covers every setting that can change its result. Output folders, the device, logging intervals and unset options are excluded.
+- A run is skipped only if a successful row has the same name *and* the same hash. Changing a setting, such as the token budget or the final learning rate, reruns exactly the runs it affects.
+- Each run is started with `resume=True`. An interrupted run continues from its last checkpoint, but only if that checkpoint has the same configuration hash.
+- An error in one run is recorded with status `error` and its message, and the runner moves on to the next run. Ctrl+C still stops everything.
+- `--tokens` is refused for sets whose budgets are part of the experiment: `scaling`, `tokenizer-fair`, `smoke` and `shakespeare`.
 
-**`runs.csv` columns:** run, set, status, seed, git commit, GPU, torch version, params, non-embedding params, tokens, steps, wall seconds, tokens per second, peak memory (MB), final train loss, validation loss, BPB, and the config as JSON.
+**`runs.csv` columns:** run, set, status, seed, git commit, GPU, torch version, params, non-embedding params, tokens, steps, wall seconds, tokens per second, peak memory (MB), final train loss, validation loss, BPB, finish time, the config as JSON, the config hash and any error message. Older files are upgraded to new columns automatically.
 
 ## 8. Design decisions
 

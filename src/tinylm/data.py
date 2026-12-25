@@ -79,7 +79,7 @@ def prepare_bpe(vocab: int, workers: int) -> Path:
     out = Path(f"data/tok{vocab}")
     out.mkdir(parents=True, exist_ok=True)
     nbytes = np.array(tok.byte_lengths(), dtype=np.int64)
-    meta = {"tokenizer": str(tok_path), "vocab_size": tok.vocab_size, "eot_id": tok.eot_id}
+    meta = {"tokenizer": tok_path.as_posix(), "vocab_size": tok.vocab_size, "eot_id": tok.eot_id}
     for split in ("train", "val"):
         stories = _stories(RAW / f"{split}.txt")
         batches = [stories[i:i + 2000] for i in range(0, len(stories), 2000)]
@@ -107,7 +107,7 @@ def prepare_shakespeare() -> Path:
     ids = np.array(tok.encode(text), dtype=np.uint16)
     cut = int(0.9 * len(ids))
     nbytes = np.array(tok.byte_lengths(), dtype=np.int64)
-    meta = {"tokenizer": str(out / "tokenizer.json"), "vocab_size": tok.vocab_size, "eot_id": None}
+    meta = {"tokenizer": (out / "tokenizer.json").as_posix(), "vocab_size": tok.vocab_size, "eot_id": None}
     for split, arr in (("train", ids[:cut]), ("val", ids[cut:])):
         arr.tofile(out / f"{split}.bin")
         meta[f"{split}_tokens"], meta[f"{split}_bytes"] = len(arr), int(nbytes[arr].sum())
@@ -119,7 +119,10 @@ def prepare_shakespeare() -> Path:
 
 # ---------- loading ----------
 def load_meta(data_dir: str | Path) -> dict:
-    return json.loads((Path(data_dir) / "meta.json").read_text())
+    meta = json.loads((Path(data_dir) / "meta.json").read_text())
+    if isinstance(meta.get("tokenizer"), str):  # files written on Windows may use backslashes
+        meta["tokenizer"] = meta["tokenizer"].replace("\\", "/")
+    return meta
 
 
 def load_tokens(data_dir: str | Path, split: str) -> np.ndarray:

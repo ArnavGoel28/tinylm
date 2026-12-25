@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import statistics
 from pathlib import Path
 
@@ -21,19 +22,38 @@ plt.rcParams.update({"font.size": 11, "axes.spines.top": False, "axes.spines.rig
                      "figure.dpi": 130, "savefig.bbox": "tight"})
 
 
-def load(path: Path = OUT / "runs.csv") -> dict[str, dict]:
-    """Latest successful row for each run name."""
+NUM = ("bpb", "val_loss", "tok_per_s", "peak_mem_mb", "params", "nonemb_params", "tokens", "wall_s")
+
+
+def load_all(path: Path = OUT / "runs.csv") -> dict[str, dict]:
+    """Latest row for each run name, whatever its status.
+
+    Rows whose configuration no longer matches the current experiment definition (a quick trial with
+    --tokens, or an older version of a changed run) are ignored, so charts always show the real runs.
+    """
+    from .experiments import expected_hashes, row_hash
+    expected = expected_hashes()
     rows: dict[str, dict] = {}
     if not path.exists():
         return rows
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
-            if r["status"] == "ok":
-                for k in ("bpb", "val_loss", "tok_per_s", "peak_mem_mb", "params", "nonemb_params", "tokens",
-                          "wall_s"):
+            want = expected.get(r["run"])
+            if want is not None and row_hash(r) != want:
+                continue
+            for k in NUM:
+                try:
                     r[k] = float(r[k]) if r.get(k) not in (None, "") else float("nan")
-                rows[r["run"]] = r
+                except ValueError:
+                    r[k] = float("nan")
+            rows.pop(r["run"], None)
+            rows[r["run"]] = r
     return rows
+
+
+def load(path: Path = OUT / "runs.csv") -> dict[str, dict]:
+    """Latest row for each run name, kept only if that latest row succeeded."""
+    return {k: r for k, r in load_all(path).items() if r["status"] == "ok"}
 
 
 def noise(rows: dict, prefix: str) -> float | None:
@@ -41,8 +61,16 @@ def noise(rows: dict, prefix: str) -> float | None:
     return statistics.stdev(vals) if len(vals) >= 2 else None
 
 
+def set_order(set_name: str) -> list[str]:
+    from .experiments import sets
+    return [n for n, _ in sets(True).get(set_name, [])]
+
+
 def pick(rows: dict, set_name: str) -> list[tuple[str, dict]]:
-    return [(k[len(set_name) + 1:], r) for k, r in rows.items() if r["set"] == set_name]
+    """Runs of one set, in the order the set defines them (not the order they happen to appear in the CSV)."""
+    found = {k[len(set_name) + 1:]: r for k, r in rows.items() if r["set"] == set_name}
+    order = set_order(set_name)
+    return [(n, found[n]) for n in order if n in found] + [(n, r) for n, r in found.items() if n not in order]
 
 
 def chart_speed(rows, set_name="speed", file="speed_ladder.png", title="Speed ladder: each step keeps the ones before it"):
@@ -52,10 +80,11 @@ def chart_speed(rows, set_name="speed", file="speed_ladder.png", title="Speed la
     names = [n for n, _ in items]
     tps = [r["tok_per_s"] / 1e3 for _, r in items]
     mem = [r["peak_mem_mb"] for _, r in items]
+    base = tps[0] or float("nan")  # the first run in the set's own order is its baseline (s0 or f0)
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
     axes[0].barh(names, tps, color=[SOFT] * (len(names) - 1) + [ACCENT])
     for i, v in enumerate(tps):
-        axes[0].text(v, i, f" {v:.0f}k ({v / tps[0]:.1f}x)", va="center")
+        axes[0].text(v, i, f" {v:.0f}k ({v / base:.2f}x)", va="center")
     axes[0].set_xlabel("Training speed (thousand tokens per second)")
     axes[0].invert_yaxis()
     axes[1].barh(names, mem, color=SOFT)
@@ -112,7 +141,10 @@ def chart_ablate(rows):
     fig, ax = plt.subplots(figsize=(8, 3.5))
     ax.barh(names, deltas, color=[BAD if d > 0 else GOOD for d in deltas])
     if sd:
-        ax.axvspan(-2 * sd, 2 * sd, color=SOFT, alpha=0.3, lw=0)
+        # each bar is the difference of two single runs, so its noise is sqrt(2) times one run's
+        band = 2 * math.sqrt(2) * sd
+        ax.axvspan(-band, band, color=SOFT, alpha=0.3, lw=0)
+        ax.text(band, len(names) - 0.6, " ±2 sd of a difference", va="center", color="#555", fontsize=9)
     ax.axvline(0, color=INK, lw=1)
     ax.set_xlabel("Change in bits per byte when removed (positive means it was helping)")
     ax.invert_yaxis()
@@ -120,12 +152,22 @@ def chart_ablate(rows):
     return save(fig, "ablations.png")
 
 
-def chart_lr(rows):
-    items = sorted(((float(n.split("-", 1)[1]), r["bpb"]) for n, r in pick(rows, "lr") + pick(rows, "lr-wide")))
-    if not items:
+def chart_lr(rows, all_rows=None):
+    every = all_rows if all_rows is not None else rows
+    pts = [(float(json.loads(r["config"])["lr"]), r) for n, r in pick(every, "lr") + pick(every, "lr-wide")]
+    if not pts:
         return None
+    pts.sort(key=lambda p: p[0])
+    ok = [(a, r["bpb"]) for a, r in pts if r["status"] == "ok"]
+    failed = [a for a, r in pts if r["status"] != "ok"]
     fig, ax = plt.subplots(figsize=(6, 3.5))
-    ax.plot([a for a, _ in items], [b for _, b in items], "o-", color=ACCENT)
+    ax.plot([a for a, _ in ok], [b for _, b in ok], "o-", color=ACCENT)
+    if ok:
+        best = min(ok, key=lambda p: p[1])
+        ax.scatter([best[0]], [best[1]], s=120, facecolors="none", edgecolors=INK, zorder=3)
+    for a in failed:
+        ax.axvline(a, color=BAD, ls="--", lw=1)
+        ax.text(a, ax.get_ylim()[1], " failed", color=BAD, va="top", fontsize=9)
     ax.set_xscale("log")
     ax.set_xlabel("Peak learning rate")
     ax.set_ylabel("Validation bits per byte")
@@ -159,7 +201,9 @@ def chart_scaling(rows):
 
 
 def chart_tokenizer(rows):
-    items = sorted(((int(n.split("-")[1]), r) for n, r in pick(rows, "tokenizer")))
+    """Prefers the fair study (same training text and same validation stories for every vocabulary)."""
+    fair = bool(pick(rows, "tokenizer-fair"))
+    items = sorted(((int(n.split("-")[1]), r) for n, r in pick(rows, "tokenizer-fair" if fair else "tokenizer")))
     if not items:
         return None
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.5))
@@ -168,12 +212,22 @@ def chart_tokenizer(rows):
     axes[0].set_ylabel("Validation bits per byte")
     lo = min(r["bpb"] for _, r in items)
     axes[0].set_ylim(lo * 0.97, max(r["bpb"] for _, r in items) * 1.01)
-    axes[1].bar(labels, [r["tok_per_s"] / 1e3 for _, r in items], color=SOFT)
-    axes[1].set_ylabel("Thousand tokens per second")
+    bpt = [bytes_per_token(r) for _, r in items]
+    axes[1].bar(labels, [r["tok_per_s"] * b / 1e6 for (_, r), b in zip(items, bpt)], color=SOFT)
+    axes[1].set_ylabel("Training speed (MB of text per second)")
     for ax in axes:
         ax.set_xlabel("Vocabulary size")
-    fig.suptitle("Tokenizer size: quality per byte and speed", x=0.01, ha="left", fontweight="bold")
+    note = "same text and validation stories for each" if fair else "fixed token budget: not a fair comparison"
+    fig.suptitle(f"Tokenizer size ({note})", x=0.01, ha="left", fontweight="bold")
     return save(fig, "tokenizer.png")
+
+
+def bytes_per_token(r: dict) -> float:
+    try:
+        meta = json.loads((Path(json.loads(r["config"])["data"]) / "meta.json").read_text())
+        return meta["train_bytes"] / meta["train_tokens"]
+    except (OSError, KeyError, ValueError):
+        return float("nan")
 
 
 def chart_curves(rows):
@@ -194,7 +248,8 @@ def chart_curves(rows):
     axes[1].set_xlabel("Training time (minutes)")
     for ax in axes:
         ax.set_ylabel("Validation bits per byte")
-    axes[1].legend(frameon=False, fontsize=9)
+    if axes[1].get_legend_handles_labels()[0]:
+        axes[1].legend(frameon=False, fontsize=9)
     fig.suptitle("Learning curves by tokens and by wall-clock time", x=0.01, ha="left", fontweight="bold")
     return save(fig, "curves.png")
 
@@ -215,15 +270,25 @@ def table(rows) -> str:
 
 
 def main() -> None:
-    rows = load()
+    all_rows = load_all()
+    rows = {k: r for k, r in all_rows.items() if r["status"] == "ok"}
     if not rows:
         raise SystemExit("No finished runs in results/runs.csv yet")
     made = [c for c in (chart_speed(rows),
                         chart_speed(rows, "speed-final", "speed_final.png",
                                     "Final model: simple vs fast kernels (same maths)"),
-                        chart_quality(rows), chart_ablate(rows), chart_lr(rows),
+                        chart_quality(rows), chart_ablate(rows), chart_lr(rows, all_rows),
                         chart_scaling(rows), chart_tokenizer(rows), chart_curves(rows)) if c]
     notes = []
+    fast = [r["bpb"] for k, r in rows.items() if k == "speed-final-f1-fast-kernels" or k.startswith("seeds-fast-")]
+    simple = [r["bpb"] for k, r in rows.items() if k.startswith("seeds-final-")]
+    if len(fast) >= 2 and len(simple) >= 2:
+        notes.append(f"- Fast kernels: mean BPB {statistics.mean(fast):.4f} over {len(fast)} seeds, against "
+                     f"{statistics.mean(simple):.4f} over {len(simple)} seeds with simple kernels "
+                     f"(difference {statistics.mean(fast) - statistics.mean(simple):+.4f}).")
+    failed = [k for k, r in all_rows.items() if r["status"] != "ok"]
+    if failed:
+        notes.append(f"- Runs whose latest attempt did not finish: {', '.join(failed)}.")
     for prefix, label in (("seeds-baseline-", "baseline"), ("seeds-final-", "final")):
         sd = noise(rows, prefix)
         if sd is not None:

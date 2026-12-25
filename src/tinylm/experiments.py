@@ -5,6 +5,7 @@
   python -m tinylm.experiments run speed --compile      (only where torch.compile works, such as WSL2)
   python -m tinylm.experiments run all                  (every set in order, unattended)
   python -m tinylm.experiments run phase4b              (wider learning-rate check and fast kernels)
+  python -m tinylm.experiments run fixes                (reruns after the code review: fast kernels, fair tokenizer study)
 """
 from __future__ import annotations
 
@@ -14,16 +15,21 @@ import json
 import time
 from pathlib import Path
 
-from .train import DEFAULTS, merge, train
+from .train import DEFAULTS, config_hash, merge, train
 
 RESULTS = Path("results/runs.csv")
 COLUMNS = ["run", "set", "status", "seed", "git", "gpu", "torch", "params", "nonemb_params", "tokens", "steps",
-           "wall_s", "tok_per_s", "peak_mem_mb", "train_loss", "val_loss", "bpb", "finished", "config"]
+           "wall_s", "tok_per_s", "peak_mem_mb", "train_loss", "val_loss", "bpb", "finished", "config", "config_hash",
+           "error"]
 
 TOKENS = 40_000_000     # training tokens per run; keep it the same within a comparison
 FINAL_LR = None         # None: use the best rate from the `lr` runs (1e-3 until they exist); or set a number
 ORDER = ["seeds-baseline", "speed", "quality", "lr", "ablate", "seeds-final", "tokenizer", "scaling"]
 ORDER_4B = ["lr-wide", "speed-final"]
+ORDER_FIX = ["speed-final", "seeds-fast", "tokenizer-fair"]
+TRAIN_BYTES = 156_000_000   # tokenizer-fair: same text for every vocabulary (about 40M tokens at 4,096)
+EVAL_BYTES = 2_000_000      # tokenizer-fair: same validation stories for every vocabulary
+FIXED_BUDGET_SETS = {"scaling", "smoke", "shakespeare", "tokenizer-fair"}
 
 # ----- configurations -----
 S0 = {"precision": "fp32", "tf32": False, "fused_adam": False, "compile": False,
@@ -42,14 +48,14 @@ REMOVE = {"rope": {"pos": "learned"}, "rmsnorm": {"norm": "layernorm"},
 
 
 def best_lr() -> float:
-    """FINAL_LR if set, otherwise the learning rate of the `lr` run with the lowest bits per byte."""
+    """FINAL_LR if set, otherwise the learning rate of the `lr` or `lr-wide` run with the lowest bits per byte."""
     if FINAL_LR is not None:
         return FINAL_LR
     best = None
     if RESULTS.exists():
         with open(RESULTS, newline="") as f:
             for r in csv.DictReader(f):
-                if r["set"] == "lr" and r["status"] == "ok" and r["bpb"]:
+                if r["set"] in ("lr", "lr-wide") and r["status"] == "ok" and r["bpb"]:
                     if best is None or float(r["bpb"]) < best[0]:
                         best = (float(r["bpb"]), json.loads(r["config"])["lr"])
     return best[1] if best else 1e-3
@@ -88,20 +94,56 @@ def sets(compile_ok: bool) -> dict[str, list[tuple[str, dict]]]:
         "seeds-baseline": [(f"q0-seed{s}", merge(Q0, {"seed": s})) for s in (1, 2, 3)],
         "seeds-final": [(f"final-seed{s}", merge(FINAL, {"seed": s})) for s in (1, 2, 3)],
         "tokenizer": [(f"vocab-{v}", merge(FINAL, {"data": f"data/tok{v}"})) for v in (1024, 4096, 8192)],
+        "tokenizer-fair": [(f"vocab-{v}", merge(FINAL, {"data": f"data/tok{v}", "train_bytes": TRAIN_BYTES,
+                                                         "eval_bytes": EVAL_BYTES, "model": {"kernels": "fast"}}))
+                           for v in (1024, 4096, 8192)],
+        "seeds-fast": [(f"fast-seed{s}", merge(FINAL, {"seed": s, "model": {"kernels": "fast"}})) for s in (2, 3)],
         "scaling": [(f"{name}-{t // 1_000_000}m", merge(FINAL, {"tokens": t, "model": m}))
                     for name, m in SIZES.items() for t in (10_000_000, 20_000_000, 40_000_000)],
     }
 
 
-def finished_runs() -> set[str]:
+def row_hash(r: dict) -> str:
+    """Hash of a stored row. Rows written before hashes existed are hashed from their config column,
+    as kernel version 1, because they were run before that version number was added."""
+    if r.get("config_hash"):
+        return r["config_hash"]
+    try:
+        return config_hash(json.loads(r["config"]), kernel_version=1)
+    except (KeyError, ValueError, TypeError):
+        return ""
+
+
+def expected_hashes(compile_ok: bool = True) -> dict[str, str]:
+    """The configuration hash each run name should have under the current set definitions."""
+    out = {}
+    for name, runs in sets(compile_ok).items():
+        for run_name, over in runs:
+            full = f"{name}-{run_name}"
+            out[full] = config_hash(merge(merge(merge(DEFAULTS, {"tokens": TOKENS}), over),
+                                          {"out": f"runs/{full}", "device": "auto"}))
+    return out
+
+
+def finished_runs() -> set[tuple[str, str]]:
+    """(run name, config hash) of every successful run."""
     if not RESULTS.exists():
         return set()
     with open(RESULTS, newline="") as f:
-        return {r["run"] for r in csv.DictReader(f) if r["status"] == "ok"}
+        return {(r["run"], row_hash(r)) for r in csv.DictReader(f) if r["status"] == "ok"}
 
 
 def append_row(row: dict) -> None:
     RESULTS.parent.mkdir(parents=True, exist_ok=True)
+    if RESULTS.exists():  # older files lack newer columns: rewrite them with the current header first
+        with open(RESULTS, newline="") as f:
+            reader = csv.DictReader(f)
+            if reader.fieldnames != COLUMNS:
+                old = list(reader)
+                with open(RESULTS, "w", newline="") as g:
+                    w = csv.DictWriter(g, fieldnames=COLUMNS, extrasaction="ignore")
+                    w.writeheader()
+                    w.writerows(old)
     new = not RESULTS.exists()
     with open(RESULTS, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction="ignore")
@@ -111,23 +153,30 @@ def append_row(row: dict) -> None:
 
 
 def run_set(name: str, device: str, compile_ok: bool, tokens: int | None, dry: bool = False) -> None:
-    if name in ("all", "phase4b"):
-        for n in (ORDER if name == "all" else ORDER_4B):
+    groups = {"all": ORDER, "phase4b": ORDER_4B, "fixes": ORDER_FIX}
+    blocked = [n for n in groups.get(name, [name]) if n in FIXED_BUDGET_SETS]
+    if tokens and blocked:  # checked before anything runs, so a group never stops halfway
+        raise SystemExit(f"--tokens cannot be used with {', '.join(blocked)}: their budgets are part of the experiment")
+    if name in groups:
+        for n in groups[name]:
             run_set(n, device, compile_ok, tokens, dry)
         return
     all_sets = sets(compile_ok)
     if name not in all_sets:
         raise SystemExit(f"Unknown set {name}. Choose from: {', '.join(all_sets)}")
+    if tokens and name in FIXED_BUDGET_SETS:
+        raise SystemExit(f"--tokens cannot be used with {name}: its budgets are part of the experiment")
     done = finished_runs()
     for run_name, over in all_sets[name]:
         full = f"{name}-{run_name}"
-        if full in done:
-            print(f"skip {full} (already finished)")
-            continue
         cfg = merge(merge(merge(DEFAULTS, {"tokens": TOKENS}), over),
                     {"out": f"runs/{full}", "device": device})
-        if tokens and name not in ("smoke", "shakespeare"):
+        if tokens:
             cfg["tokens"] = tokens
+        h = config_hash(cfg)
+        if (full, h) in done:
+            print(f"skip {full} (already finished with this configuration)")
+            continue
         if dry:
             print(full, json.dumps(cfg))
             continue
@@ -135,8 +184,12 @@ def run_set(name: str, device: str, compile_ok: bool, tokens: int | None, dry: b
             print(f"Final config uses learning rate {cfg['lr']:g}")
         print(f"\n=== {full} ===")
         t0 = time.time()
-        s = train(cfg)
-        row = {**s, "run": full, "set": name, "finished": time.strftime("%Y-%m-%d %H:%M"),
+        try:
+            s = train(cfg, resume=True)  # continues an interrupted run with the same configuration
+        except Exception as e:  # record the failure and go on with the next run
+            s = {"status": "error", "error": f"{type(e).__name__}: {e}"[:300], "tok_per_s": 0.0}
+            print(f"{full} failed: {s['error']}")
+        row = {**s, "run": full, "set": name, "finished": time.strftime("%Y-%m-%d %H:%M"), "config_hash": h,
                "config": json.dumps({k: v for k, v in cfg.items() if k not in ("out", "device")})}
         append_row(row)
         print(f"{full}: {s['status']}, BPB {s.get('bpb', float('nan')):.4f}, "

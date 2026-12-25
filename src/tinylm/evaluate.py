@@ -13,6 +13,25 @@ def eval_set(val_tokens: np.ndarray, n_tokens: int) -> np.ndarray:
     return np.asarray(val_tokens[: min(n_tokens, len(val_tokens))], dtype=np.int64)
 
 
+def eval_set_bytes(val_tokens: np.ndarray, token_nbytes: np.ndarray, n_bytes: int, eot_id: int | None) -> np.ndarray:
+    """The validation tokens covering the first n_bytes of text, extended to the end of that story.
+
+    Cutting at a story boundary makes every tokenizer score exactly the same text.
+    """
+    toks = np.asarray(val_tokens, dtype=np.int64)
+    if eot_id is not None and (len(toks) == 0 or toks[0] != eot_id):
+        # The first token is never scored. Starting with end-of-text (0 bytes) makes the scored text
+        # begin at the first real byte for every tokenizer.
+        toks = np.concatenate(([eot_id], toks))
+    cum = np.cumsum(token_nbytes[toks])
+    end = int(np.searchsorted(cum, n_bytes)) + 1
+    if eot_id is not None:
+        later = np.nonzero(toks[end - 1:] == eot_id)[0]
+        if len(later):
+            end = end - 1 + int(later[0]) + 1
+    return toks[: min(end, len(toks))]
+
+
 @torch.no_grad()
 def bits_per_byte(model, tokens: np.ndarray, token_nbytes: np.ndarray, block: int, batch: int,
                   device: str, autocast=None) -> dict:

@@ -2,10 +2,12 @@
 
 Generated from `runs.csv` by `python -m tinylm.report`.
 
+- Fast kernels: mean BPB 0.6777 over 3 seeds, against 0.6794 over 3 seeds with simple kernels (difference -0.0017).
 - Seed standard deviation (baseline): 0.0018 BPB. Differences under 0.0037 are treated as no clear effect.
 - Seed standard deviation (final): 0.0018 BPB. Differences under 0.0036 are treated as no clear effect.
 
 ![speed_ladder.png](speed_ladder.png)
+![speed_final.png](speed_final.png)
 ![quality_waterfall.png](quality_waterfall.png)
 ![ablations.png](ablations.png)
 ![lr_sweep.png](lr_sweep.png)
@@ -58,3 +60,12 @@ Generated from `runs.csv` by `python -m tinylm.report`.
 | scaling-large-10m | 0.9731 | 2.6752 | 44.2 | 4508 | 15.74M | 3.8 |
 | scaling-large-20m | 0.7752 | 2.1311 | 44.2 | 4508 | 15.74M | 7.5 |
 | scaling-large-40m | 0.6578 | 1.8085 | 39.1 | 4508 | 15.74M | 16.7 |
+| lr-wide-lr-0.008 | 0.7086 | 1.9482 | 93.7 | 2703 | 5.72M | 7.4 |
+| lr-wide-lr-0.016 | 0.7130 | 1.9602 | 96.8 | 2703 | 5.72M | 7.0 |
+| speed-final-f0-simple-kernels | 0.6773 | 1.8622 | 96.8 | 2703 | 5.72M | 6.9 |
+| speed-final-f1-fast-kernels | 0.6766 | 1.8600 | 156.5 | 2399 | 5.72M | 4.3 |
+| seeds-fast-fast-seed2 | 0.6795 | 1.8681 | 156.3 | 2399 | 5.72M | 4.3 |
+| seeds-fast-fast-seed3 | 0.6772 | 1.8617 | 154.1 | 2399 | 5.72M | 4.4 |
+| tokenizer-fair-vocab-1024 | 0.7101 | 1.5157 | 178.6 | 1716 | 4.94M | 4.8 |
+| tokenizer-fair-vocab-4096 | 0.6741 | 1.8547 | 155.5 | 2399 | 5.72M | 4.3 |
+| tokenizer-fair-vocab-8192 | 0.6739 | 1.9321 | 132.2 | 3309 | 6.77M | 4.9 |

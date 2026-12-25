@@ -53,3 +53,10 @@ def test_byte_lengths():
     s = "The cat sat on the mat."
     assert sum(lens[i] for i in t.encode(s)) == len(s.encode())
     assert lens[t.eot_id] == 0
+
+
+def test_meta_with_windows_paths_loads_anywhere(tmp_path):
+    import json
+    from tinylm.data import load_meta
+    (tmp_path / "meta.json").write_text(json.dumps({"tokenizer": "data\\tokenizer-4096.json"}))
+    assert load_meta(tmp_path)["tokenizer"] == "data/tokenizer-4096.json"

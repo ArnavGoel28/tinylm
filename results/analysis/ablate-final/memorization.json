@@ -1,0 +1,6 @@
+{
+  "generated_8gram_overlap": 0.3717410071942446,
+  "heldout_8gram_overlap": 0.331139896373057,
+  "samples": 100,
+  "note": "Compare the two: TinyStories is formulaic, so unseen human stories also share many 8-grams."
+}

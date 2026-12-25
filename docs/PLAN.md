@@ -133,3 +133,14 @@ python -m tinylm.export --run ablate-final
 6. What broke and how you found it
 7. Limits: one dataset, small models, one GPU
 8. Credit: Karpathy's "Let's build GPT" video and nanoGPT for the baseline design
+
+## Finishing (after the code review)
+An independent review found bugs in resuming, run skipping and the tokenizer comparison. They are fixed and covered by tests. To finish everything in one go, double-click `scripts\finish.bat` (or run `powershell -ExecutionPolicy Bypass -File .\scripts\finish.ps1`). It:
+1. Runs the tests
+2. Runs the benchmark
+3. Reruns only what the fixes affect: the fast-kernel run, two more fast-kernel seeds and the fair tokenizer study, about 30 minutes
+4. Rebuilds the charts
+5. Analyses the final and large models: samples, memorization check, attention maps
+6. Exports the final model for the browser demo
+
+Everything is logged in `results\finish.log`. To view the demo: `cd web`, then `python -m http.server`, and open http://localhost:8000.

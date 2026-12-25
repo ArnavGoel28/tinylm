@@ -86,7 +86,7 @@ A ladder shows the order you chose. Ablations show each change's own effect. Sta
 ### 3.5 Studies
 | Study | Runs | Output |
 |---|---|---|
-| Tokenizer | Vocabulary 1k, 4k and 8k, same model body | Bits per byte and tokens per second for each |
+| Tokenizer | Vocabulary 1k, 4k and 8k, same model body, **same training text (156 MB) and same validation stories (2 MB)** | Bits per byte and MB of text per second for each |
 | Scaling | About 0.8M, 4.7M and 14M non-embedding parameters, several token budgets | Loss against parameters and against compute |
 | Noise | Repeat baseline and final configuration with 3 seeds | Run-to-run spread, used to judge every other difference |
 
@@ -116,10 +116,10 @@ A change counts as an improvement only if its gain is larger than **twice the st
 | FR-15 | Evaluation | Bits per byte on a fixed validation set | Must | Matches a hand calculation on a tiny example |
 | FR-16 | Experiments | One command runs a named experiment set (speed ladder, quality ladder, ablations, tokenizer, scaling, seeds) | Must | Writes one row per run to `results/runs.csv` |
 | FR-17 | Experiments | Every result row stores config, seed, Git commit, GPU name, PyTorch version and run time | Must | Columns present |
-| FR-18 | Experiments | Runs that already finished are skipped, so a stopped study can continue | Must | Running twice does not repeat finished runs |
+| FR-18 | Experiments | Runs that already finished with the same configuration are skipped (matched by a hash of every setting that can change the result); interrupted runs resume | Must | Running twice does not repeat finished runs; changing a setting reruns only the affected runs |
 | FR-19 | Report | Waterfall, loss curves, scaling plot and tokenizer chart are generated from `runs.csv` | Must | One command creates every chart |
 | FR-20 | Generation | Sampling with temperature, top-k, top-p and a seed | Must | Same seed gives the same text |
-| FR-21 | Generation | KV cache gives the same greedy output as recomputation | Should | Token-for-token match over 100 tokens |
+| FR-21 | Generation | KV cache gives the same output as recomputation, including after the context window fills | Should | Token-for-token match well past `block_size` |
 | FR-22 | Analysis | Memorization check: share of generated 8-grams found in the training text | Should | Reported for 100 samples |
 | FR-23 | Analysis | Attention maps for each layer and head on chosen prompts | Should | Saved as images and JSON for the demo |
 | FR-24 | Export | ONNX export of the final model | Should | Logits match PyTorch within 1e-3 |
@@ -130,12 +130,14 @@ A change counts as an improvement only if its gain is larger than **twice the st
 | ID | Quality | Requirement | How to check |
 |---|---|---|---|
 | NFR-1 | Reproducibility | Same config and seed give a final loss within 1% on the same machine | Rerun the baseline |
-| NFR-2 | Fairness | All runs in a comparison use the same tokens, data order and validation windows | Config check in the runner |
+| NFR-2 | Fairness | Runs in a comparison share data order and evaluation text. Within one tokenizer this means the same tokens and windows; across tokenizers, the same training bytes and the same validation stories | Config check in the runner; `test_eval_set_bytes_same_text_for_any_tokenizer` |
 | NFR-3 | Memory | Default configurations fit in 5 GB of VRAM | Peak memory column |
 | NFR-4 | Run time | A default ablation run takes 15 minutes or less | Run time column |
 | NFR-5 | Reliability | A crash loses at most 10 minutes of training | Checkpoint interval |
 | NFR-6 | Honesty | Charts show the seed spread; nothing is reported from a single run without saying so | Chart review |
-| NFR-7 | Portability | Tests pass on Windows and Linux on CPU | CI or manual run |
+| NFR-7 | Portability | Tests pass on Windows and Linux on CPU | GitHub Actions on every push |
+| NFR-8 | Reliability | A finished run is skipped only if its configuration is identical; a changed configuration is rerun; a failed run is recorded and the next run starts | Runner tests |
+| NFR-9 | Exactness | Resuming an interrupted run gives exactly the same result as an uninterrupted one, with or without dropout | `test_resume_continues`, `test_resume_with_dropout_is_exact` |
 
 ## 6. Data
 - **Source:** TinyStories on Hugging Face (`roneneldan/TinyStories`). Check its licence on the dataset page and credit it.

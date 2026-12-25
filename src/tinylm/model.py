@@ -55,7 +55,8 @@ class RMSNorm(nn.Module):
 
     def forward(self, x):
         if self.fast:  # PyTorch's own RMSNorm: one fused operation instead of six
-            return F.rms_norm(x, (x.shape[-1],), self.weight, self.eps)
+            # The weight must match the input's dtype, or PyTorch falls back to the unfused version.
+            return F.rms_norm(x, (x.shape[-1],), self.weight.to(x.dtype), self.eps)
         xf = x.float()
         return (xf * torch.rsqrt(xf.pow(2).mean(-1, keepdim=True) + self.eps)).type_as(x) * self.weight
 
@@ -259,12 +260,12 @@ class GPT(nn.Module):
         cache = KVCache(self.cfg.n_layer) if use_cache else None
         pending = idx[:, -bs:]
         for _ in range(max_new_tokens):
-            if cache is not None:
-                if cache.length + pending.shape[1] > bs:  # window is full: start again on the last bs - 1 tokens
-                    cache = KVCache(self.cfg.n_layer)
-                    pending = idx[:, -(bs - 1):]
+            if cache is not None and cache.length + pending.shape[1] <= bs:
                 logits, _ = self(pending, cache=cache)
             else:
+                # Once the window is full, the oldest token must drop out every step, which a cache cannot do.
+                # Recompute on the last bs tokens, exactly as the uncached path does.
+                cache = None
                 logits, _ = self(idx[:, -bs:])
             logits = logits[:, -1, :].float()
             if temperature == 0:
