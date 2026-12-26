@@ -247,7 +247,7 @@ This shows every layer and head of the final model on "Once upon a time".
 | Runs are reproducible | Same seed, bit-identical result. Interrupted runs resume exactly, with and without dropout | `pytest tests/test_train.py -k resume` |
 | Bits per byte is computed correctly | A hand-worked example; every token predicted exactly once | `pytest tests/test_train.py -k bits_per_byte` |
 | The tokenizer study is fair | `test_eval_set_bytes_same_text_for_any_tokenizer` | `pytest tests/test_train.py -k eval_set_bytes` |
-| The browser model equals the PyTorch model | `web/model.json`: maximum difference 2.3e-5 | `python -m tinylm.export --run ablate-final` |
+| The browser model equals the PyTorch model | `web/model.json`: maximum difference 1.7e-5 | `python -m tinylm.export --run ablate-final` |
 | The browser tokenizer equals the Python one | 2,000 real stories (441,006 tokens), no mismatch; plus `tests/test_web_tokenizer.py` | `pytest tests/test_web_tokenizer.py` (needs Node.js) |
 | Everything works on Windows | 126 tests passed on the RTX 4050 laptop (`results/finish.log`); all 128 run on Windows and Linux on every push | `pytest` |
 
