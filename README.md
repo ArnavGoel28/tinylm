@@ -12,7 +12,7 @@ TinyLM is a controlled study of small GPT-style language models, run on one lapt
 - **The method:** start from a GPT-2-style baseline, then change one thing at a time at a fixed training budget, and measure both quality and speed.
 - **The measures:** quality in **bits per byte** and speed in **tokens per second**.
 - **The checks:** each result is checked against seed noise.
-- **The finished model:** it runs in your browser.
+- **The finished model:** [try it in your browser](https://arnavgoel28.github.io/tinylm/).
 
 ![TinyLM browser demo](docs/images/demo.png)
 *The final 5.7M-parameter model running in the browser. Clicking a generated word shows the model's top five choices at that point: after "Max liked to", it put 60.6% on "play".*
@@ -66,7 +66,7 @@ Everything is written from scratch in PyTorch except the optimizer and the ONNX 
 | **Analysis** | Samples, a memorization check against all 100M training tokens, attention maps | `src/tinylm/analyze.py` |
 | **Benchmark** | GPU timing of each kernel and of a full training step | `src/tinylm/bench.py` |
 | **ONNX export and browser demo** | Exports the model, checks it against PyTorch, and runs it in the browser with a JavaScript port of the tokenizer | `src/tinylm/export.py`, `web/` |
-| **128 tests** | Set up to run on Windows and Linux with GitHub Actions (`.github/workflows/tests.yml`) | `tests/` |
+| **128 tests** | Run on Windows and Linux with GitHub Actions (`.github/workflows/tests.yml`) | `tests/` |
 
 ---
 
@@ -249,7 +249,7 @@ This shows every layer and head of the final model on "Once upon a time".
 | The tokenizer study is fair | `test_eval_set_bytes_same_text_for_any_tokenizer` | `pytest tests/test_train.py -k eval_set_bytes` |
 | The browser model equals the PyTorch model | `web/model.json`: maximum difference 2.3e-5 | `python -m tinylm.export --run ablate-final` |
 | The browser tokenizer equals the Python one | 2,000 real stories (441,006 tokens), no mismatch; plus `tests/test_web_tokenizer.py` | `pytest tests/test_web_tokenizer.py` (needs Node.js) |
-| Everything works on Windows | 126 tests passed on the RTX 4050 laptop (`results/finish.log`); the two added afterwards pass on Linux | `pytest` |
+| Everything works on Windows | 126 tests passed on the RTX 4050 laptop (`results/finish.log`); all 128 run on Windows and Linux on every push | `pytest` |
 
 Output from `results/finish.log` on the laptop (Windows, Python 3.14, PyTorch 2.16 with CUDA 13.2):
 
@@ -318,7 +318,9 @@ pytest
 ## Usage
 
 ### Try the trained model in your browser
-The trained model is included in `web/`, so there's no need to train anything:
+Open **https://arnavgoel28.github.io/tinylm/**. Click any generated word to see the model's top five choices and which earlier words it looked at.
+
+To run it from your own copy instead (the trained model is included in `web/`):
 ```powershell
 cd web
 python -m http.server

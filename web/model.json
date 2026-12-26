@@ -4,6 +4,6 @@
   "block_size": 256,
   "vocab_size": 4096,
   "eot_id": 4095,
-  "max_abs_diff": 2.288818359375e-05,
+  "max_abs_diff": 1.71661376953125e-05,
   "size_mb": 26.01
 }

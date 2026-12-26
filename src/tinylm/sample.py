@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 import torch
@@ -32,6 +33,7 @@ def main() -> None:
     ids = torch.tensor([tok.encode(args.prompt)], device=device)
     out = model.generate(ids, args.tokens, args.temperature, args.top_k, args.top_p, args.seed,
                          stop_id=meta["eot_id"])
+    sys.stdout.reconfigure(errors="replace")  # a Windows pipe cannot print every character
     print(tok.decode(out[0].tolist()))
 
 

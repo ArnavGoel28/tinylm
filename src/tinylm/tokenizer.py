@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import heapq
 import json
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Iterable
@@ -224,6 +225,7 @@ def main() -> None:
     else:
         tok = load_any(args.tok)
         ids = tok.encode(args.text)
+        sys.stdout.reconfigure(errors="replace")  # a Windows pipe cannot print every character
         print(f"{len(ids)} tokens:", " | ".join(repr(tok.decode([i])) for i in ids))
 
 

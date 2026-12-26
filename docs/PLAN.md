@@ -45,10 +45,10 @@ python -m tinylm.tokenizer show --tok data/tokenizer-4096.json "Once upon a time
 ```
 
 **Check**
-- [ ] All tests pass
-- [ ] `data/tok4096/meta.json` exists, with train tokens in the tens of millions
-- [ ] Bytes per token is higher for 8192 than for 1024 (a larger vocabulary packs more text into each token)
-- [ ] `show` turns common words into single tokens
+- All tests pass
+- `data/tok4096/meta.json` exists, with train tokens in the tens of millions
+- Bytes per token is higher for 8192 than for 1024 (a larger vocabulary packs more text into each token)
+- `show` turns common words into single tokens
 
 ## Phase 2: Model
 **Files:** `model.py`, `tests/test_model.py`
@@ -59,9 +59,9 @@ python -c "from tinylm.model import GPT, GPTConfig; m = GPT(GPTConfig(vocab_size
 ```
 
 **Check**
-- [ ] All 64 configuration combinations pass
-- [ ] Leakage test passes for both attention types and both position types
-- [ ] The base model has about 4.72M non-embedding parameters; work it out by hand using ARCHITECTURE.md section 4.6
+- All 64 configuration combinations pass
+- Leakage test passes for both attention types and both position types
+- The base model has about 4.72M non-embedding parameters; work it out by hand using ARCHITECTURE.md section 4.6
 
 ## Phase 3: Training and evaluation
 **Files:** `train.py`, `evaluate.py`, `experiments.py`, `sample.py`, `configs/base.yaml`, `tests/test_train.py`, `tests/test_experiments.py`
@@ -75,9 +75,9 @@ python -m tinylm.experiments run seeds-baseline
 ```
 
 **Check**
-- [ ] Shakespeare validation loss is close to the roughly 1.47 that Karpathy's nanoGPT reports. Ours has no bias terms, so a small difference is expected.
-- [ ] The samples look like Shakespeare in shape: names, line breaks and old-style words
-- [ ] The three baseline seeds give similar bits per byte. Their spread is your noise level.
+- Shakespeare validation loss is close to the roughly 1.47 that Karpathy's nanoGPT reports. Ours has no bias terms, so a small difference is expected.
+- The samples look like Shakespeare in shape: names, line breaks and old-style words
+- The three baseline seeds give similar bits per byte. Their spread is your noise level.
 
 ## Phase 4: Experiments
 **Files:** `report.py`
@@ -93,9 +93,9 @@ python -m tinylm.report
 If you're short on time, add `--tokens 20000000` to the command, so all comparisons still use the same budget.
 
 **Check**
-- [ ] Charts appear in `results/`
-- [ ] Every speed step keeps BPB within the seed noise (if not, a speed change is altering the maths, which is a bug)
-- [ ] The learning-rate curve has its lowest point inside the range, not at either end
+- Charts appear in `results/`
+- Every speed step keeps BPB within the seed noise (if not, a speed change is altering the maths, which is a bug)
+- The learning-rate curve has its lowest point inside the range, not at either end
 
 ## Phase 4b: Win back the speed
 The final model learns about 9% more per token but trains 2.3x slower, so per minute it barely beats the baseline (see `results/curves.png`). This phase makes it faster without changing its maths.
@@ -111,10 +111,10 @@ python -m tinylm.report
 Optional: `python -m pip install triton-windows`, then `python -m tinylm.bench --compile`. If compile works, run `python -m tinylm.experiments run speed-final --compile`.
 
 **Check**
-- [ ] Tests confirm fast and simple kernels give the same output and gradients
-- [ ] `bench` shows where the time goes, piece by piece
-- [ ] `speed-final-f1-fast-kernels` has the same BPB as `f0` (within noise) and a higher speed
-- [ ] `lr-wide` shows whether a learning rate above 0.004 is better. If it is, say so in the write-up: the ablations used 0.004.
+- Tests confirm fast and simple kernels give the same output and gradients
+- `bench` shows where the time goes, piece by piece
+- `speed-final-f1-fast-kernels` has the same BPB as `f0` (within noise) and a higher speed
+- `lr-wide` shows whether a learning rate above 0.004 is better. If it is, say so in the write-up: the ablations used 0.004.
 
 ## Phase 5: Analysis and write-up
 **Files:** `analyze.py`, `export.py`

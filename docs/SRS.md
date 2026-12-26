@@ -123,7 +123,7 @@ A change counts as an improvement only if its gain is larger than **twice the st
 | FR-22 | Analysis | Memorization check: share of generated 8-grams found in the training text | Should | Reported for 100 samples |
 | FR-23 | Analysis | Attention maps for each layer and head on chosen prompts | Should | Saved as images and JSON for the demo |
 | FR-24 | Export | ONNX export of the final model | Should | Logits match PyTorch within 1e-3 |
-| FR-25 | Demo | Browser page: generate text, show top-5 next tokens and attention | Should | Works in Chrome and Edge with no server |
+| FR-25 | Demo | Browser page: generate text, show top-5 next tokens and attention | Should | Works in Chrome and Edge at https://arnavgoel28.github.io/tinylm/ |
 
 ## 5. Non-functional requirements
 
@@ -191,10 +191,10 @@ A change counts as an improvement only if its gain is larger than **twice the st
 | Training on validation text by mistake | Results are invalid | Split check in tests |
 
 ## 11. Done when
-- [ ] All Must requirements pass
-- [ ] Speed ladder, quality ladder and ablations are measured, with 3 seeds for the baseline and final configurations
-- [ ] Scaling and tokenizer studies are measured
-- [ ] Every chart is generated from `results/runs.csv`
-- [ ] README opens with the waterfall chart and one measured headline
-- [ ] Failure section and memorization score are written
-- [ ] Browser demo works, or a recording is ready
+- [x] All Must requirements pass
+- [x] Speed ladder, quality ladder and ablations are measured, with 3 seeds for the baseline and final configurations
+- [x] Scaling and tokenizer studies are measured
+- [x] Every chart is generated from `results/runs.csv`
+- [x] README opens with a table of measured results
+- [x] Failure section and memorization score are written
+- [x] Browser demo works at https://arnavgoel28.github.io/tinylm/

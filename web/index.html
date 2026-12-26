@@ -30,7 +30,7 @@ aside{border:1px solid var(--line);border-radius:8px;padding:16px}
 aside h2{font-size:17px;margin:0 0 10px}
 .bar{display:grid;grid-template-columns:minmax(0,1fr) 56px;gap:8px;align-items:center;margin:6px 0;font-size:14px}
 .bar div{background:var(--soft);border-radius:4px;overflow:hidden}
-.bar span{display:block;background:var(--accent);height:20px;white-space:pre;padding-left:6px;color:#04140d;font-weight:600}
+.bar span{display:block;background:color-mix(in srgb,var(--accent) 45%,transparent);height:20px;white-space:pre;padding-left:6px;font-weight:600}
 #status{font-size:14px}
 small{opacity:.75}
 </style>
@@ -38,7 +38,7 @@ small{opacity:.75}
 <body>
 <header>
   <h1>TinyLM</h1>
-  <p>A <span id="params">small</span> language model trained from scratch on TinyStories, running entirely in your browser. Click any generated word to see what else the model considered.</p>
+  <p>A <span id="params">small</span> language model trained from scratch on TinyStories, running entirely in your browser. Click any generated word to see what else the model considered, and which earlier words it looked at.</p>
 </header>
 <main>
   <div id="status">Loading model…</div>
@@ -58,6 +58,9 @@ small{opacity:.75}
     <aside>
       <h2 id="alth">Next-token choices</h2>
       <div id="alts"><small>Generate some text, then click a word.</small></div>
+      <h2>Looked at most</h2>
+      <div id="att"></div>
+      <p><small>Attention from the last layer, averaged over its heads.</small></p>
       <p><small id="speed"></small></p>
     </aside>
   </div>

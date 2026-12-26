@@ -15,6 +15,8 @@ python -m tinylm.bench                          # kernel timings on the GPU
 .\scripts\finish.ps1 -From analysis             # unattended remaining steps; log in results\finish.log
 ```
 
+The demo at https://arnavgoel28.github.io/tinylm/ is redeployed by `.github/workflows/demo.yml` when `web/` changes on `main`.
+
 ## Design rules to keep
 - **One configurable GPT** (`model.py`), with each design choice as a config switch. The `kernels: fast` switch must stay numerically equal to `simple`, which tests check.
 - **Bits per byte** is the quality metric.
@@ -42,4 +44,3 @@ python -m tinylm.bench                          # kernel timings on the GPU
 - WSL2 and `torch.compile` as speed step S5.
 - Seeds for the scaling runs.
 - Per-size learning rates.
-- Host the web demo, for example on GitHub Pages; `web/model.onnx` is 26 MB and committed.

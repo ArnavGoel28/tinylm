@@ -1,7 +1,7 @@
 {
   const $ = (id) => document.getElementById(id);
   let session, tok, meta, stopFlag = false;
-  const steps = [];   // per generated token: {id, top: [[id, prob], ...]}
+  const steps = [];   // per generated token: {id, top: [[id, prob], ...], att: [[id, weight], ...]}
 
   // Small seeded random generator, so the same seed gives the same text.
   function rng(seed) {
@@ -78,25 +78,30 @@
     });
   }
 
-  function showAlts(i) {
-    document.querySelectorAll("#out .t").forEach((e) => e.classList.toggle("sel", Number(e.dataset.i) === i));
-    const s = steps[i];
-    $("alth").textContent = `Choices for token ${i + 1}`;
-    $("alts").innerHTML = "";
-    for (const [id, p] of s.top) {
+  function bars(el, rows, picked) {
+    el.textContent = "";
+    for (const [id, p] of rows) {
       const row = document.createElement("div");
       row.className = "bar";
       const track = document.createElement("div");
       const fill = document.createElement("span");
       fill.style.width = `${Math.max(2, p * 100)}%`;
       fill.textContent = JSON.stringify(id === tok.eotId ? "<end>" : tok.decode([id]));
-      if (id === s.id) fill.style.outline = "2px solid currentColor";
+      if (id === picked) fill.style.outline = "2px solid currentColor";
       track.append(fill);
       const pct = document.createElement("b");
       pct.textContent = `${(p * 100).toFixed(1)}%`;
       row.append(track, pct);
-      $("alts").append(row);
+      el.append(row);
     }
+  }
+
+  function showAlts(i) {
+    document.querySelectorAll("#out .t").forEach((e) => e.classList.toggle("sel", Number(e.dataset.i) === i));
+    const s = steps[i];
+    $("alth").textContent = `Choices for token ${i + 1}`;
+    bars($("alts"), s.top, s.id);
+    bars($("att"), s.att);
   }
 
   async function generate() {
@@ -116,6 +121,7 @@
       const last = logits.subarray((ctx.length - 1) * V, ctx.length * V);
       const full = softmax(last, 1.0);
       const top = topIndices(full, 5).map((i) => [i, full[i]]);
+      const w = res.att.data, att = topIndices(w, 5).map((i) => [ctx[i], w[i]]);
       let next;
       if (temp === 0) next = top[0][0];
       else {
@@ -124,7 +130,7 @@
         let r = rand() * s; next = keep[keep.length - 1];
         for (const i of keep) { r -= p[i]; if (r <= 0) { next = i; break; } }
       }
-      ids.push(next); steps.push({ id: next, top });
+      ids.push(next); steps.push({ id: next, top, att });
       render();
       $("speed").textContent = `${(steps.length / ((performance.now() - t0) / 1000)).toFixed(1)} tokens per second`;
       if (next === tok.eotId) break;

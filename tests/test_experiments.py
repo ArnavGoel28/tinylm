@@ -145,6 +145,7 @@ def test_group_with_tokens_is_refused_before_anything_runs(dataset):
 def test_command_line_tools_run(dataset):
     """Run the real command-line entry points, not just the functions behind them."""
     import json
+    import os
     import subprocess
     import sys
     from tinylm.tokenizer import Tokenizer
@@ -157,14 +158,17 @@ def test_command_line_tools_run(dataset):
     meta = json.loads(open("data/tok4096/meta.json").read())
     meta["tokenizer"] = "data\\\\tokenizer-300.json"      # as written on Windows
     open("data/tok4096/meta.json", "w").write(json.dumps(meta))
+    # A Windows pipe uses cp1252, which cannot print every character the model can write.
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
     def run(*a):
-        r = subprocess.run([sys.executable, "-m", *a], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-m", *a], capture_output=True, encoding="cp1252", errors="replace", env=env)
         assert r.returncode == 0, f"{a[0]} failed:\n{r.stderr[-1500:]}"
         return r
     run("tinylm.train", "--config", "", "--set", "out=runs/cli", "device=cpu", "tokens=20000", "batch_size=8",
         "n_evals=1", "eval_tokens=2000", "model.n_layer=1", "model.d_model=32", "model.n_head=4",
         "model.block_size=32", "model.pos=rope", "model.norm=rmsnorm", "model.kernels=fast")
-    run("tinylm.sample", "--run", "cli", "--prompt", "hello", "--tokens", "10", "--device", "cpu")
+    run("tinylm.tokenizer", "show", "--tok", "data/tokenizer-300.json", "नमस्ते")
+    run("tinylm.sample", "--run", "cli", "--prompt", "hello नमस्ते", "--tokens", "10", "--device", "cpu")
     run("tinylm.analyze", "--run", "cli", "--samples", "3", "--length", "20", "--device", "cpu")
     out = run("tinylm.export", "--run", "cli", "--out", "web")
     assert json.loads(out.stdout)["max_abs_diff"] < 1e-3
